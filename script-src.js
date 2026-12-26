@@ -46,9 +46,9 @@
   }
 
   /* ---------- 防绕过 2：入口页完整性自校验 ---------- *
-   * index.html 中由 build.sh 注入了形如
-   *   <script>window.__PAGE_FP__="<sha256>";</script>
-   * 的一行。此处重新抓取页面源码，将该行剥离（替换回 <!--FP-->
+   * 构建时生成独立的 fp.js（内容形如 window.__PAGE_FP__="<sha256>";），
+   * 并在 index.html 的 <!--FP--> 插槽处注入 <script src="fp.js"></script>。
+   * 此处重新抓取页面源码，将该行剥离（替换回 <!--FP-->
    * 插槽）后计算 SHA-256，与内嵌值比对；不一致说明入口页被篡改
    * （例如删掉了验证逻辑），立即清除授权状态并强制重载。       */
   function pageIntegrityCheck() {
@@ -58,7 +58,7 @@
     fetch(location.href.split('#')[0].split('?')[0], { cache: 'no-store' })
       .then(function (r) { return r.text(); })
       .then(function (t) {
-        var norm = t.replace(/<script>window\.__PAGE_FP__="[^"]*";<\/script>/g, '<!--FP-->');
+        var norm = t.replace(/<script src="fp\.js"><\/script>/g, '<!--FP-->');
         return crypto.subtle.digest('SHA-256', new TextEncoder().encode(norm));
       })
       .then(function (d) {

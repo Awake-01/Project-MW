@@ -27,8 +27,12 @@ def api_get(url):
     })
     if TOKEN:
         req.add_header("Authorization", "Bearer " + TOKEN)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except Exception as e:
+        print(f"!! API request failed: {url}\n   -> {e}")
+        raise SystemExit(f"GitHub API error: {e}")
 
 
 def gql_rendered_bodies(numbers):
@@ -69,6 +73,10 @@ def fetch_issues():
         if len(batch) < 100:
             break
         page += 1
+
+    # 过滤掉 PR（GitHub API 中 PR 也会出现在 issues 列表里）
+    items = [it for it in items if "pull_request" not in it]
+    print(f"fetched {len(items)} open issue(s)")
 
     html_map = gql_rendered_bodies([i["number"] for i in items])
 
@@ -196,10 +204,12 @@ def build(posts):
     os.makedirs(os.path.join(OUT_DIR, "posts"), exist_ok=True)
 
     for p in posts:
+        # 正文为空时给出占位提示，避免生成空白页面/解析异常
+        body_html = p["html"] or "<p><em>（这篇 Issue 还没有正文内容）</em></p>"
         body = (f"<div class='article'><h2>{p['title']}</h2>"
                 f"<div class='info'><span>👤 {p['author']}</span>"
                 f"<span>🕒 {p['created'][:10]}</span></div>"
-                f"<div class='body'>{p['html']}</div>"
+                f"<div class='body'>{body_html}</div>"
                 f"<div class='tags'>" +
                 "".join(f"<span>{t}</span>" for t in p["labels"]) +
                 "</div></div>")
@@ -208,6 +218,7 @@ def build(posts):
         path = os.path.join(OUT_DIR, "posts", f"issue-{p['number']}.html")
         with open(path, "w", encoding="utf-8") as f:
             f.write(html)
+        print(f"  wrote posts/issue-{p['number']}.html ({p['title']})")
 
     cards = "\n".join(render_card(p) for p in posts) or \
         "<div class='empty'>还没有文章～在仓库中新开一个 Issue 即可发布。</div>"

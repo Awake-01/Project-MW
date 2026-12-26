@@ -25,39 +25,35 @@ $OBFUSCATOR script-src.js \
   --self-defending false \
   --debug-protection false
 
-# ---- 注入入口页完整性指纹 ----
-# 思路：index.html 预留一行注释 <!--FP-->，构建时替换为
-#   <script>window.__PAGE_FP__="<sha256>";</script>
-# 浏览器端 script.js 抓取页面、剥离该行后重算哈希并与内嵌值比对。
+# ---- 注入入口页完整性指纹 (fp.js) ----
 python3 - <<'EOF'
 import hashlib, re
 
 SLOT = '<!--FP-->'
-FMT  = '<script>window.__PAGE_FP__="%s";</script>'
+FMT  = '<script src="fp.js"></script>'
 
-raw = open('index.html', encoding='utf-8').read()
-# 幂等：若已注入过，先还原为插槽
-raw = re.sub(r'<script>window\.__PAGE_FP__="[^"]*";</script>', SLOT, raw)
+def js_strip(t):
+    return re.sub(r'<script src="fp\.js"></script>', SLOT, t)
+
+raw = js_strip(open('index.html', encoding='utf-8').read())
 assert raw.count(SLOT) == 1, 'FP slot missing or duplicated'
 
 X = '0'*64
 for _ in range(50):
-    nxt = hashlib.sha256((raw.replace(SLOT, FMT % X)).encode()).hexdigest()
+    nxt = hashlib.sha256(js_strip(raw.replace(SLOT, FMT)).encode()).hexdigest()
     if nxt == X:
         break
     X = nxt
 else:
     raise SystemExit('fp fixpoint not found')
 
-open('index.html','w',encoding='utf-8').write(raw.replace(SLOT, FMT % X))
+open('fp.js','w',encoding='utf-8').write('window.__PAGE_FP__="%s";\n' % X)
+open('index.html','w',encoding='utf-8').write(raw.replace(SLOT, FMT))
 
-# 验证浏览器端算法：读取 -> 剥离 FP 行 -> 补回插槽 -> 哈希应等于内嵌值
 data = open('index.html', encoding='utf-8').read()
-emb = re.search(r'__PAGE_FP__="([0-9a-f]{64})"', data).group(1)
-stripped = re.sub(r'<script>window\.__PAGE_FP__="[^"]*";</script>', SLOT, data)
-act = hashlib.sha256(stripped.encode()).hexdigest()
-assert emb == act, 'page fingerprint mismatch'
-print('index.html fingerprint injected & verified:', act)
+emb = re.search(r'__PAGE_FP__="([0-9a-f]{64})"', open('fp.js').read()).group(1)
+assert hashlib.sha256(js_strip(data).encode()).hexdigest() == emb, 'page fingerprint mismatch'
+print('fp.js injected & verified:', emb)
 EOF
 
 echo "build done."
