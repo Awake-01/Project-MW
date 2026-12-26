@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>入口验证 · 共创博客</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body class="gate-body">
+
+  <div id="gate" class="gate-card">
+    <div class="gate-logo">✦</div>
+    <h1 class="gate-title">共创博客</h1>
+    <p class="gate-sub">本区域为内部创作空间，请输入访问口令</p>
+
+    <form id="form" autocomplete="off">
+      <input id="pw" type="password" placeholder="访问口令" aria-label="访问口令" maxlength="64">
+      <button id="go" type="submit">进 入</button>
+    </form>
+
+    <div id="tip" class="tip"></div>
+  </div>
+
+  <!-- 防绕过：禁用右键 / 查看源码快捷键（仅提高门槛，非绝对防护） -->
+  <script>
+    document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'u' || e.key === 'U' || e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+      }
+      if (e.key === 'F12') e.preventDefault();
+    });
+    // 页面先隐藏内容，避免闪现；脚本校验通过后才显示
+    document.addEventListener('DOMContentLoaded', function () {
+      var g = document.getElementById('gate');
+      if (g) g.classList.add('ready');
+    });
+  </script>
+
+  <!--FP-->
+
+  <!-- 验证逻辑（混淆产物），负责 SHA-256 口令比对 / main.html 守卫 / 完整性自校验 -->
+  <script src="./script.js"></script>
+</body>
+</html>

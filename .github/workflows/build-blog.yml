@@ -1,0 +1,107 @@
+name: Build Blog from Issues
+
+on:
+  issues:
+    types: [opened, edited, deleted, closed, reopened, labeled, unlabeled]
+  workflow_dispatch: {}          # 支持手动触发
+  schedule:
+    - cron: "0 * * * *"          # 每小时兜底重建一次（评论数等变化）
+
+permissions:
+  contents: read                 # 官方部署动作只需读源码
+  issues: read
+  pages: write                   # deploy-pages 所需
+  id-token: write                # oidc 认证所需
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # fetch-depth: 0 => 完整历史，避免浅克隆导致后续 git 操作报 exit code 128
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build pages from issues
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OUT_DIR: ${{ github.workspace }}
+        run: python .github/scripts/build.py
+
+      - name: Inject page fingerprint (fp.js) into index.html
+        run: |
+          python3 - <<'EOF'
+          import hashlib, re
+          SLOT = '<!--FP-->'
+          FMT  = '<script src="fp.js"></script>'
+          raw = open('index.html', encoding='utf-8').read()
+          # 幂等：若已注入过，先还原为插槽
+          raw = re.sub(r'<script src="fp\.js"></script>', SLOT, raw)
+          assert raw.count(SLOT) == 1, 'FP slot missing or duplicated'
+          # 与浏览器端 script.js 完全一致的算法：把 fp.js 引用行剥离（还原为插槽）
+          # 后再计算 SHA-256，迭代至不动点；fp.js 单独存放哈希值，长度不影响页面哈希。
+          def js_strip(t):
+              return re.sub(r'<script src="fp\.js"></script>', SLOT, t)
+          raw = js_strip(raw)
+          X = '0'*64
+          for _ in range(50):
+              nxt = hashlib.sha256(js_strip(raw.replace(SLOT, FMT)).encode()).hexdigest()
+              if nxt == X:
+                  break
+              X = nxt
+          else:
+              raise SystemExit('fp fixpoint not found')
+          open('fp.js','w',encoding='utf-8').write('window.__PAGE_FP__="%s";\n' % X)
+          open('index.html','w',encoding='utf-8').write(raw.replace(SLOT, FMT))
+
+          # 构建后自检：模拟浏览器抓取 -> 剥离 -> 哈希，应与 fp.js 内嵌值一致
+          data = open('index.html', encoding='utf-8').read()
+          emb = re.search(r'__PAGE_FP__="([0-9a-f]{64})"', open('fp.js').read()).group(1)
+          assert hashlib.sha256(js_strip(data).encode()).hexdigest() == emb, 'page fingerprint mismatch'
+          print('fp.js injected & verified:', emb)
+          EOF
+
+      - name: Obfuscate gate script (rebuild script.js)
+        run: |
+          npx --yes javascript-obfuscator script-src.js \
+            --output script.js \
+            --compact true \
+            --control-flow-flattening true \
+            --control-flow-flattening-threshold 0.65 \
+            --dead-code-injection true \
+            --dead-code-injection-threshold 0.2 \
+            --string-array true \
+            --string-array-encoding rc4 \
+            --string-array-threshold 0.75 \
+            --identifier-names-generator mangled \
+            --rename-globals false \
+            --self-defending false \
+            --debug-protection false
+
+      - name: Assemble deploy directory
+        run: |
+          rm -rf _site
+          mkdir -p _site/posts
+          cp index.html main.html style.css script.js fp.js _site/
+          if [ -d posts ] && [ "$(ls -A posts 2>/dev/null)" ]; then cp posts/*.html _site/posts/; fi
+          echo "User-agent: *" > _site/robots.txt
+          echo "Disallow: /" >> _site/robots.txt
+          ls -la _site _site/posts
+
+      # 使用 GitHub 官方 Pages 部署动作：内置 git 凭据处理，
+      # 彻底避免第三方 gh-pages 动作常见的 exit code 128 报错
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
